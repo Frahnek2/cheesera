@@ -23,8 +23,20 @@ class AppTheme {
       ),
       colorScheme: const ColorScheme.dark(
         primary: AppColors.amberAccent,
+        secondary: AppColors.slideTeal,
         surface: AppColors.surfaceDark,
         onSurface: AppColors.textPrimary,
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          return Colors.black;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return AppColors.amberAccent;
+          }
+          return AppColors.surfaceHighlight;
+        }),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: AppColors.surfaceDark,

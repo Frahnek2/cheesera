@@ -49,6 +49,7 @@ class IngestionRule {
   final String targetRecipeId;
   final List<String> tags;
   final bool autoDevelop;
+  final bool addToLibrary;
 
   const IngestionRule({
     required this.id,
@@ -58,6 +59,7 @@ class IngestionRule {
     required this.targetRecipeId,
     this.tags = const [],
     this.autoDevelop = false,
+    this.addToLibrary = true,
   });
 
   IngestionRule copyWith({
@@ -68,6 +70,7 @@ class IngestionRule {
     String? targetRecipeId,
     List<String>? tags,
     bool? autoDevelop,
+    bool? addToLibrary,
   }) {
     return IngestionRule(
       id: id ?? this.id,
@@ -77,6 +80,7 @@ class IngestionRule {
       targetRecipeId: targetRecipeId ?? this.targetRecipeId,
       tags: tags ?? this.tags,
       autoDevelop: autoDevelop ?? this.autoDevelop,
+      addToLibrary: addToLibrary ?? this.addToLibrary,
     );
   }
 
@@ -88,6 +92,7 @@ class IngestionRule {
     'targetRecipeId': targetRecipeId,
     'tags': tags,
     'autoDevelop': autoDevelop,
+    'addToLibrary': addToLibrary,
   };
 
   factory IngestionRule.fromJson(Map<String, dynamic> json) {
@@ -101,6 +106,7 @@ class IngestionRule {
       targetRecipeId: json['targetRecipeId'] ?? FilmPreset.portra400.id,
       tags: (json['tags'] as List?)?.cast<String>() ?? [],
       autoDevelop: json['autoDevelop'] ?? false,
+      addToLibrary: json['addToLibrary'] ?? true,
     );
   }
 

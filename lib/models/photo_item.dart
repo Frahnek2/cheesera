@@ -2,14 +2,16 @@ import 'dart:typed_data';
 import 'film_recipe.dart';
 
 enum FrameRatio {
-  ratio3_2('3:2', 3 / 2),
-  ratio4_5('4:5', 4 / 5),
-  ratio1_1('1:1', 1.0),
-  ratioXPan('65:24', 65 / 24);
+  ratio3_2('3:2', 3 / 2, '3:2 35mm', '35 MM'),
+  ratio4_5('4:5', 4 / 5, '4:5', '6X7'),
+  ratio1_1('1:1', 1.0, '1:1', '6X6'),
+  ratioXPan('65:24', 65 / 24, '65:24 X-Pan', 'X-PAN');
 
   final String label;
   final double aspectRatio;
-  const FrameRatio(this.label, this.aspectRatio);
+  final String pillLabel;
+  final String filmFormat;
+  const FrameRatio(this.label, this.aspectRatio, this.pillLabel, this.filmFormat);
 }
 
 /// Represents a photo item in Cheesera's gallery/feed.

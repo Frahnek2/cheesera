@@ -3,7 +3,7 @@ import '../core/constants/app_colors.dart';
 import '../core/constants/app_typography.dart';
 import '../core/utils/haptics_util.dart';
 
-/// Minimalist tactile slider with detent ticks and numerical readout.
+/// Minimalist tactile slider with thin amber track, white notch marker, and amber numerical readout.
 class TactileSlider extends StatefulWidget {
   final String label;
   final double value;
@@ -34,7 +34,6 @@ class _TactileSliderState extends State<TactileSlider> {
   double _lastDetentNotified = 0.0;
 
   void _handleChange(double newVal) {
-    // Check if crossing neutral zero detent
     if ((_lastDetentNotified - widget.zeroDetent).abs() > 0.05 &&
         (newVal - widget.zeroDetent).abs() <= 0.05) {
       HapticsUtil.lightSnap();
@@ -50,10 +49,12 @@ class _TactileSliderState extends State<TactileSlider> {
   Widget build(BuildContext context) {
     final formatted = widget.valueFormatter != null
         ? widget.valueFormatter!(widget.value)
-        : (widget.value >= 0 ? '+${widget.value.toStringAsFixed(1)}' : widget.value.toStringAsFixed(1));
+        : (widget.value >= 0
+            ? '+${widget.value.toStringAsFixed(1)}'
+            : widget.value.toStringAsFixed(1));
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6.0, horizontal: 16.0),
+      padding: const EdgeInsets.symmetric(vertical: 4.0, horizontal: 20.0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -61,18 +62,19 @@ class _TactileSliderState extends State<TactileSlider> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                widget.label.toUpperCase(),
-                style: AppTypography.filmMetadata.copyWith(
+                widget.label,
+                style: AppTypography.body.copyWith(
                   color: AppColors.textSecondary,
-                  fontSize: 10,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w400,
                 ),
               ),
               Text(
                 formatted,
                 style: AppTypography.knobValue.copyWith(
-                  color: (widget.value - widget.zeroDetent).abs() > 0.01
-                      ? AppColors.amberAccent
-                      : AppColors.textPrimary,
+                  fontSize: 13,
+                  color: AppColors.amberAccent,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ],
@@ -81,11 +83,12 @@ class _TactileSliderState extends State<TactileSlider> {
             data: SliderThemeData(
               activeTrackColor: AppColors.amberAccent,
               inactiveTrackColor: AppColors.surfaceBorder,
-              trackHeight: 2.0,
-              thumbColor: AppColors.textPrimary,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7.0),
+              trackHeight: 2.5,
+              thumbColor: Colors.white,
+              thumbShape: const _BarThumbShape(),
               overlayColor: AppColors.amberAccent.withOpacity(0.15),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14.0),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12.0),
+              trackShape: const RectangularSliderTrackShape(),
             ),
             child: Slider(
               value: widget.value.clamp(widget.min, widget.max),
@@ -98,5 +101,35 @@ class _TactileSliderState extends State<TactileSlider> {
         ],
       ),
     );
+  }
+}
+
+class _BarThumbShape extends SliderComponentShape {
+  const _BarThumbShape();
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) => const Size(10, 12);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    final canvas = context.canvas;
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: center, width: 10, height: 6),
+      const Radius.circular(2),
+    );
+    canvas.drawRRect(rect, Paint()..color = Colors.white);
   }
 }
