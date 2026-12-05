@@ -3,22 +3,21 @@ import '../core/constants/app_colors.dart';
 import '../core/constants/app_typography.dart';
 import '../core/utils/haptics_util.dart';
 
-/// Interactive Before / After split-screen slider widget.
-/// Allows smooth scrubbing across the photo or a quick tap/hold to inspect the original.
+/// Interactive Before / After split-screen slider widget matching the Photo Editor screen.
 class BeforeAfterSlider extends StatefulWidget {
   final Widget beforeChild; // Original unfiltered
   final Widget afterChild; // Processed film simulation
+  final String afterLabel;
   final double initialSplit;
-  final VoidCallback? onCompareHoldStart;
-  final VoidCallback? onCompareHoldEnd;
+  final bool showHoldRawPill;
 
   const BeforeAfterSlider({
     super.key,
     required this.beforeChild,
     required this.afterChild,
+    this.afterLabel = 'FILM SIM',
     this.initialSplit = 0.5,
-    this.onCompareHoldStart,
-    this.onCompareHoldEnd,
+    this.showHoldRawPill = true,
   });
 
   @override
@@ -40,86 +39,140 @@ class _BeforeAfterSliderState extends State<BeforeAfterSlider> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        final height = constraints.maxHeight;
         final splitX = width * (_isHoldingOriginal ? 1.0 : _splitPosition);
 
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            // Layer 1: Full After (Film Sim)
-            widget.afterChild,
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragUpdate: (details) {
+            setState(() {
+              final newPos =
+                  (_splitPosition + (details.delta.dx / width)).clamp(0.04, 0.96);
+              if ((newPos - 0.5).abs() < 0.025 &&
+                  (_splitPosition - 0.5).abs() >= 0.025) {
+                HapticsUtil.lightSnap();
+              }
+              _splitPosition = newPos;
+            });
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Layer 1: Full After (Film Sim)
+              widget.afterChild,
 
-            // Layer 2: Clipped Before (Original)
-            ClipRect(
-              clipper: _HorizontalSplitClipper(splitX),
-              child: widget.beforeChild,
-            ),
-
-            // Layer 3: Tactile Divider Bar & Drag Handle
-            if (!_isHoldingOriginal)
-              Positioned(
-                left: splitX - 1.0,
-                top: 0,
-                bottom: 0,
-                child: Container(
-                  width: 2.0,
-                  color: Colors.white.withOpacity(0.75),
-                ),
+              // Layer 2: Clipped Before (Original)
+              ClipRect(
+                clipper: _HorizontalSplitClipper(splitX),
+                child: widget.beforeChild,
               ),
 
-            // Tactile Center Scrub Handle
-            if (!_isHoldingOriginal)
-              Positioned(
-                left: splitX - 18.0,
-                top: (height / 2) - 18.0,
-                child: GestureDetector(
-                  onHorizontalDragUpdate: (details) {
-                    setState(() {
-                      final newPos = (_splitPosition + (details.delta.dx / width)).clamp(0.05, 0.95);
-                      if ((newPos - 0.5).abs() < 0.03 && (_splitPosition - 0.5).abs() >= 0.03) {
-                        HapticsUtil.lightSnap(); // Detent at center
-                      }
-                      _splitPosition = newPos;
-                    });
-                  },
+              // Layer 3: Vertical Divider Hairline
+              if (!_isHoldingOriginal)
+                Positioned(
+                  left: splitX - 0.75,
+                  top: 0,
+                  bottom: 0,
                   child: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceElevated.withOpacity(0.92),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 1.5),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.5),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: const Center(
-                      child: Icon(
-                        Icons.compare_arrows_rounded,
-                        color: Colors.white,
-                        size: 20,
+                    width: 1.5,
+                    color: Colors.white.withOpacity(0.9),
+                  ),
+                ),
+
+              // Top-left label: BEFORE
+              Positioned(
+                top: 12,
+                left: 14,
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 120),
+                    opacity: _splitPosition > 0.14 || _isHoldingOriginal ? 1.0 : 0.0,
+                    child: Text(
+                      'BEFORE',
+                      style: AppTypography.filmMetadata.copyWith(
+                        fontSize: 10,
+                        color: Colors.white.withOpacity(0.92),
+                        letterSpacing: 1.1,
+                        shadows: const [
+                          Shadow(color: Colors.black54, blurRadius: 4),
+                        ],
                       ),
                     ),
                   ),
                 ),
               ),
 
-            // Badges: "ORIGINAL" vs "FILM"
-            Positioned(
-              top: 14,
-              left: 14,
-              child: _BadgePill(label: 'ORIGINAL', opacity: _splitPosition > 0.15 ? 0.85 : 0.0),
-            ),
-            Positioned(
-              top: 14,
-              right: 14,
-              child: _BadgePill(label: 'FILM SIM', opacity: _splitPosition < 0.85 ? 0.85 : 0.0),
-            ),
-          ],
+              // Top-right label: FILM STOCK
+              Positioned(
+                top: 12,
+                right: 14,
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 120),
+                    opacity: (!_isHoldingOriginal && _splitPosition < 0.86) ? 1.0 : 0.0,
+                    child: Text(
+                      widget.afterLabel.toUpperCase(),
+                      style: AppTypography.filmMetadata.copyWith(
+                        fontSize: 10,
+                        color: AppColors.amberAccent,
+                        letterSpacing: 1.1,
+                        shadows: const [
+                          Shadow(color: Colors.black54, blurRadius: 4),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // Bottom-left tactile HOLD: RAW pill
+              if (widget.showHoldRawPill)
+                Positioned(
+                  left: 12,
+                  bottom: 12,
+                  child: Listener(
+                    onPointerDown: (_) {
+                      HapticsUtil.lightSnap();
+                      setState(() => _isHoldingOriginal = true);
+                    },
+                    onPointerUp: (_) {
+                      HapticsUtil.selectionTick();
+                      setState(() => _isHoldingOriginal = false);
+                    },
+                    onPointerCancel: (_) {
+                      setState(() => _isHoldingOriginal = false);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 100),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _isHoldingOriginal
+                            ? AppColors.amberAccent
+                            : Colors.black.withOpacity(0.72),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: _isHoldingOriginal
+                              ? AppColors.amberAccent
+                              : Colors.white.withOpacity(0.18),
+                        ),
+                      ),
+                      child: Text(
+                        _isHoldingOriginal ? 'RAW ACTIVE' : 'HOLD: RAW',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: _isHoldingOriginal
+                              ? Colors.black
+                              : AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         );
       },
     );
@@ -138,36 +191,5 @@ class _HorizontalSplitClipper extends CustomClipper<Rect> {
   @override
   bool shouldReclip(covariant _HorizontalSplitClipper oldClipper) {
     return oldClipper.splitX != splitX;
-  }
-}
-
-class _BadgePill extends StatelessWidget {
-  final String label;
-  final double opacity;
-
-  const _BadgePill({required this.label, required this.opacity});
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 150),
-      opacity: opacity,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: Colors.black.withOpacity(0.55),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: Colors.white.withOpacity(0.15)),
-        ),
-        child: Text(
-          label,
-          style: AppTypography.filmMetadata.copyWith(
-            fontSize: 9,
-            color: Colors.white,
-            letterSpacing: 1.0,
-          ),
-        ),
-      ),
-    );
   }
 }

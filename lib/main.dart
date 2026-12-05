@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'core/constants/app_colors.dart';
 import 'core/theme/app_theme.dart';
-import 'features/home/presentation/home_screen.dart';
+import 'features/shell/presentation/main_shell_screen.dart';
 import 'services/darkroom/darkroom_service.dart';
 import 'services/external_media/media_source_adapter.dart';
 import 'services/film_engine/film_engine.dart';
@@ -10,17 +11,18 @@ import 'services/film_engine/lut_processor.dart';
 import 'services/llm/default_llm_curation_service.dart';
 import 'services/media/photo_service.dart';
 import 'services/recipe_service/recipe_provider.dart';
+import 'services/settings/app_settings_service.dart';
 import 'services/watched_folder/watched_folder_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Immersive darkroom status bar & navigation styling
+  // Pure pitch-black darkroom status bar & navigation styling
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: Brightness.light,
-      systemNavigationBarColor: Color(0xFF0D0E11),
+      systemNavigationBarColor: AppColors.darkroomBackground,
       systemNavigationBarIconBrightness: Brightness.light,
     ),
   );
@@ -31,9 +33,10 @@ void main() async {
     DeviceOrientation.portraitDown,
   ]);
 
-  final lutProcessor = const DefaultLutProcessor();
+  const lutProcessor = DefaultLutProcessor();
   final lutManager = LutManager(lutProcessor: lutProcessor);
-  final filmEngine = FilmEngine(lutProcessor: lutProcessor, lutManager: lutManager);
+  final filmEngine =
+      FilmEngine(lutProcessor: lutProcessor, lutManager: lutManager);
   final photoService = PhotoService();
 
   final recipeProvider = RecipeProvider();
@@ -44,10 +47,12 @@ void main() async {
 
   const mediaAdapter = PlatformMediaSourceAdapter();
 
-  final watchedFolderService = WatchedFolderService(recipeProvider: recipeProvider);
+  final watchedFolderService =
+      WatchedFolderService(recipeProvider: recipeProvider);
   await watchedFolderService.initialize();
 
   final llmService = DefaultLlmCurationService();
+  final settingsService = AppSettingsService();
 
   runApp(CheeseraApp(
     filmEngine: filmEngine,
@@ -57,6 +62,7 @@ void main() async {
     watchedFolderService: watchedFolderService,
     mediaAdapter: mediaAdapter,
     llmService: llmService,
+    settingsService: settingsService,
   ));
 }
 
@@ -68,6 +74,7 @@ class CheeseraApp extends StatelessWidget {
   final WatchedFolderService watchedFolderService;
   final MediaSourceAdapter mediaAdapter;
   final DefaultLlmCurationService llmService;
+  final AppSettingsService settingsService;
 
   const CheeseraApp({
     super.key,
@@ -78,6 +85,7 @@ class CheeseraApp extends StatelessWidget {
     required this.watchedFolderService,
     required this.mediaAdapter,
     required this.llmService,
+    required this.settingsService,
   });
 
   @override
@@ -86,7 +94,7 @@ class CheeseraApp extends StatelessWidget {
       title: 'cheesera',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
-      home: HomeScreen(
+      home: MainShellScreen(
         filmEngine: filmEngine,
         photoService: photoService,
         recipeProvider: recipeProvider,
@@ -94,6 +102,7 @@ class CheeseraApp extends StatelessWidget {
         watchedFolderService: watchedFolderService,
         mediaAdapter: mediaAdapter,
         llmService: llmService,
+        settingsService: settingsService,
       ),
     );
   }

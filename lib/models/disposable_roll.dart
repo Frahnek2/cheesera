@@ -1,5 +1,5 @@
-import '../../models/film_preset.dart';
-import '../../models/photo_item.dart';
+import 'film_preset.dart';
+import 'photo_item.dart';
 
 /// Represents a disposable analog film roll (e.g. 27 or 36 exposures).
 class DisposableRoll {

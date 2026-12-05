@@ -91,6 +91,22 @@ class WatchedFolderService extends ChangeNotifier {
     notifyListeners();
   }
 
+  void updateRule(IngestionRule updatedRule) {
+    final idx = _rules.indexWhere((r) => r.id == updatedRule.id);
+    if (idx != -1) {
+      _rules[idx] = updatedRule;
+    } else {
+      _rules.add(updatedRule);
+    }
+    persistConfig();
+    notifyListeners();
+  }
+
+  void clearActivityLog() {
+    _activityLog.clear();
+    notifyListeners();
+  }
+
   void removeRule(String ruleId) {
     _rules.removeWhere((r) => r.id == ruleId);
     persistConfig();

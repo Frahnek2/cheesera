@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
@@ -13,10 +12,12 @@ import '../../../services/external_media/media_volume.dart';
 import '../../../services/film_engine/film_engine.dart';
 import '../../../services/llm/default_llm_curation_service.dart';
 import '../../../services/llm/llm_curation_service.dart';
+import '../../../services/llm/llm_models.dart';
 import '../../../services/recipe_service/recipe_provider.dart';
+import '../../../widgets/cheesera_cta_button.dart';
+import '../../../widgets/cheesera_page_header.dart';
 import '../../../widgets/grain_canvas.dart';
-import '../../../widgets/tactile_button.dart';
-import '../../llm/presentation/widgets/ai_batch_curation_dialog.dart';
+import '../../llm/presentation/batch_curation_screen.dart';
 
 enum TriageDecision { unreviewed, keep, reject, flag }
 
@@ -36,8 +37,7 @@ class TriageItem {
   });
 }
 
-/// Fast-Triage & Culling workflow for camera SD cards, USB OTG, and external media,
-/// enhanced with on-device LLM batch curation.
+/// Fast-Triage & Culling screen matching `Cheesera — Triage.jpg`.
 class FastTriageScreen extends StatefulWidget {
   final MediaVolume volume;
   final FilmEngine filmEngine;
@@ -74,14 +74,16 @@ class _FastTriageScreenState extends State<FastTriageScreen> {
   Future<void> _loadVolumePhotos() async {
     setState(() => _isLoading = true);
 
-    final defaultRecipe = widget.recipeProvider.getRecipeById(FilmPreset.classicChrome.id);
+    final defaultRecipe =
+        widget.recipeProvider.getRecipeById(FilmPreset.portra400.id);
     final files = await widget.mediaAdapter.scanVolumePhotos(widget.volume);
 
     if (files.isNotEmpty) {
       for (final f in files) {
         try {
           final bytes = await f.readAsBytes();
-          final name = f.uri.pathSegments.isNotEmpty ? f.uri.pathSegments.last : f.path;
+          final name =
+              f.uri.pathSegments.isNotEmpty ? f.uri.pathSegments.last : f.path;
           _items.add(TriageItem(
             id: 'triage_${f.path.hashCode}',
             filename: name,
@@ -104,19 +106,24 @@ class _FastTriageScreenState extends State<FastTriageScreen> {
       for (int i = 0; i < samples.length; i++) {
         _items.add(TriageItem(
           id: 'mock_triage_$i',
-          filename: 'DSCF_${(1042 + i)}.JPG',
+          filename: 'DSCF0${248 + i}.JPG',
           bytes: samples[i],
           recipe: defaultRecipe,
         ));
       }
     }
 
-    setState(() => _isLoading = false);
+    if (mounted) {
+      setState(() => _isLoading = false);
+    }
   }
 
-  int get keepCount => _items.where((i) => i.decision == TriageDecision.keep).length;
-  int get rejectCount => _items.where((i) => i.decision == TriageDecision.reject).length;
-  int get flagCount => _items.where((i) => i.decision == TriageDecision.flag).length;
+  int get keepCount =>
+      _items.where((i) => i.decision == TriageDecision.keep).length;
+  int get rejectCount =>
+      _items.where((i) => i.decision == TriageDecision.reject).length;
+  int get flagCount =>
+      _items.where((i) => i.decision == TriageDecision.flag).length;
 
   void _applyDecision(TriageDecision decision) {
     if (_items.isEmpty) return;
@@ -127,7 +134,6 @@ class _FastTriageScreenState extends State<FastTriageScreen> {
         _currentIndex++;
       }
     });
-
     HapticsUtil.selectionTick();
   }
 
@@ -152,9 +158,9 @@ class _FastTriageScreenState extends State<FastTriageScreen> {
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Applied ${preset.name} to all KEEPS'),
+        content: Text('Applied ${preset.name} to all keeps'),
         backgroundColor: AppColors.surfaceElevated,
-        duration: const Duration(milliseconds: 1500),
+        duration: const Duration(milliseconds: 1400),
       ),
     );
   }
@@ -163,50 +169,53 @@ class _FastTriageScreenState extends State<FastTriageScreen> {
     HapticsUtil.selectionTick();
     final service = widget.llmService ?? DefaultLlmCurationService();
 
-    final currentPhotos = _items.map((i) => PhotoItem(
-      id: i.id,
-      title: i.filename,
-      originalBytes: i.bytes,
-      recipe: i.recipe,
-      createdAt: DateTime.now(),
-    )).toList();
+    final currentPhotos = _items
+        .map((i) => PhotoItem(
+              id: i.id,
+              title: i.filename,
+              originalBytes: i.bytes,
+              recipe: i.recipe,
+              createdAt: DateTime.now(),
+            ))
+        .toList();
 
-    showDialog(
-      context: context,
-      builder: (_) => AiBatchCurationDialog(
-        photos: currentPhotos,
-        availableRecipes: widget.recipeProvider.recipes,
-        llmService: service,
-        onCurationCompleted: (result) {
-          setState(() {
-            final topPickIds = result.selectedTopPicks.map((p) => p.id).toSet();
-            for (final item in _items) {
-              if (topPickIds.contains(item.id)) {
-                item.decision = TriageDecision.keep;
-                final match = result.rankedPhotos.firstWhere((r) => r.photo.id == item.id);
-                item.recipe = match.recommendedRecipe;
-              } else {
-                item.decision = TriageDecision.reject;
-              }
-            }
-          });
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(result.summaryReasoning),
-              backgroundColor: AppColors.surfaceElevated,
-              duration: const Duration(seconds: 4),
-            ),
-          );
-        },
+    final result = await Navigator.of(context).push<BatchCurationResult>(
+      MaterialPageRoute(
+        builder: (_) => BatchCurationScreen(
+          photos: currentPhotos,
+          availableRecipes: widget.recipeProvider.recipes,
+          llmService: service,
+          filmEngine: widget.filmEngine,
+        ),
       ),
     );
+
+    if (result != null && mounted) {
+      setState(() {
+        final topPickIds = result.selectedTopPicks.map((p) => p.id).toSet();
+        for (final item in _items) {
+          if (topPickIds.contains(item.id)) {
+            item.decision = TriageDecision.keep;
+            final picked = result.selectedTopPicks
+                .firstWhere((p) => p.id == item.id);
+            item.recipe = picked.recipe;
+          } else {
+            item.decision = TriageDecision.reject;
+          }
+        }
+      });
+    }
   }
 
   void _finalizeIngest() {
-    final keeps = _items.where((i) => i.decision == TriageDecision.keep).toList();
+    final keeps =
+        _items.where((i) => i.decision == TriageDecision.keep).toList();
     if (keeps.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Mark at least 1 photo as KEEP before ingesting!')),
+        const SnackBar(
+          content: Text('Mark at least 1 photo as Keep before importing.'),
+          backgroundColor: AppColors.surfaceElevated,
+        ),
       );
       return;
     }
@@ -219,6 +228,7 @@ class _FastTriageScreenState extends State<FastTriageScreen> {
         originalBytes: k.bytes,
         recipe: k.recipe,
         createdAt: DateTime.now(),
+        frameRatio: FrameRatio.ratio3_2,
       );
     }).toList();
 
@@ -228,137 +238,265 @@ class _FastTriageScreenState extends State<FastTriageScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final currentItem = _items.isNotEmpty ? _items[_currentIndex] : null;
+    final matrix = currentItem != null
+        ? widget.filmEngine.getPreviewColorMatrix(currentItem.recipe)
+        : null;
+
     return Scaffold(
       backgroundColor: AppColors.darkroomBackground,
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.volume.name,
-              style: AppTypography.brandLogo.copyWith(fontSize: 13, letterSpacing: 1.5),
-            ),
-            Text(
-              'FAST TRIAGE & CULLING',
-              style: AppTypography.filmMetadata.copyWith(fontSize: 8, color: AppColors.textTertiary),
-            ),
-          ],
-        ),
-        actions: [
-          // AI Curation Trigger
-          IconButton(
-            icon: const Icon(Icons.auto_awesome_rounded, color: AppColors.amberAccent, size: 20),
-            tooltip: 'On-Device AI Curation',
-            onPressed: _openAiBatchCuration,
-          ),
-          // Batch Ingest Button
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: TactileButton(
-              backgroundColor: keepCount > 0 ? AppColors.slideTeal : AppColors.surfaceElevated,
-              foregroundColor: keepCount > 0 ? Colors.black : AppColors.textDisabled,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              borderRadius: 8,
-              onPressed: keepCount > 0 ? _finalizeIngest : null,
-              child: Text(
-                'INGEST ($keepCount)',
-                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11),
-              ),
-            ),
-          ),
-        ],
-      ),
       body: SafeArea(
         child: _isLoading
-            ? const Center(child: CircularProgressIndicator(color: AppColors.amberAccent))
-            : _items.isEmpty
+            ? const Center(
+                child: CircularProgressIndicator(color: AppColors.amberAccent))
+            : currentItem == null
                 ? const Center(child: Text('No photos found on storage media.'))
                 : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Status Stats Tally Bar
+                      const CheeseraPageHeader(
+                        title: 'Fast triage',
+                        subtitle: 'Keep the frames that feel like something.',
+                      ),
+
+                      // Filename & Index Bar
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 20, vertical: 6),
                         child: Row(
                           children: [
-                            _buildTallyBadge('KEEPS', keepCount, AppColors.slideTeal),
-                            const SizedBox(width: 8),
-                            _buildTallyBadge('REJECTS', rejectCount, AppColors.filmRed),
-                            const SizedBox(width: 8),
-                            _buildTallyBadge('FLAGGED', flagCount, AppColors.warmGold),
-                            const Spacer(),
                             Text(
-                              '${_currentIndex + 1} / ${_items.length}',
-                              style: AppTypography.knobValue.copyWith(fontSize: 12),
+                              currentItem.filename.toUpperCase(),
+                              style: AppTypography.filmMetadata.copyWith(
+                                color: AppColors.textPrimary,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            const Spacer(),
+                            GestureDetector(
+                              onTap: _currentIndex > 0
+                                  ? () {
+                                      HapticsUtil.selectionTick();
+                                      setState(() => _currentIndex--);
+                                    }
+                                  : null,
+                              child: const Icon(Icons.chevron_left_rounded,
+                                  size: 18, color: AppColors.textSecondary),
+                            ),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                              child: Text(
+                                '${(_currentIndex + 1).toString().padLeft(3, '0')} / ${_items.length}',
+                                style: AppTypography.filmMetadata.copyWith(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: _currentIndex < _items.length - 1
+                                  ? () {
+                                      HapticsUtil.selectionTick();
+                                      setState(() => _currentIndex++);
+                                    }
+                                  : null,
+                              child: const Icon(Icons.chevron_right_rounded,
+                                  size: 18, color: AppColors.textSecondary),
                             ),
                           ],
                         ),
                       ),
 
-                      // Main Culling Viewport
+                      // Main Culling Image Preview
                       Expanded(
-                        child: Center(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                            child: AspectRatio(
-                              aspectRatio: 3 / 2,
-                              child: _buildCandidateCard(_items[_currentIndex]),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: GestureDetector(
+                            onHorizontalDragEnd: (details) {
+                              final vx = details.primaryVelocity ?? 0;
+                              if (vx < -200 &&
+                                  _currentIndex < _items.length - 1) {
+                                HapticsUtil.selectionTick();
+                                setState(() => _currentIndex++);
+                              } else if (vx > 200 && _currentIndex > 0) {
+                                HapticsUtil.selectionTick();
+                                setState(() => _currentIndex--);
+                              }
+                            },
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(14),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  GrainCanvas(
+                                    amount: currentItem.recipe.grainAmount,
+                                    size: currentItem.recipe.grainSizeAmount,
+                                    child: ColorFiltered(
+                                      colorFilter: ColorFilter.matrix(matrix!),
+                                      child: Image.memory(
+                                        currentItem.bytes,
+                                        fit: BoxFit.cover,
+                                      ),
+                                    ),
+                                  ),
+                                  if (currentItem.decision !=
+                                      TriageDecision.unreviewed)
+                                    Positioned(
+                                      top: 12,
+                                      right: 12,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withOpacity(0.75),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: currentItem.decision ==
+                                                    TriageDecision.keep
+                                                ? AppColors.slideTeal
+                                                : (currentItem.decision ==
+                                                        TriageDecision.reject
+                                                    ? AppColors.filmRed
+                                                    : AppColors.amberAccent),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          currentItem.decision.name
+                                              .toUpperCase(),
+                                          style: AppTypography.filmMetadata
+                                              .copyWith(
+                                            fontSize: 10,
+                                            color: currentItem.decision ==
+                                                    TriageDecision.keep
+                                                ? AppColors.slideTeal
+                                                : (currentItem.decision ==
+                                                        TriageDecision.reject
+                                                    ? AppColors.filmRed
+                                                    : AppColors.amberAccent),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
 
-                      // Quick Recipe Strip
-                      Container(
-                        height: 52,
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        decoration: const BoxDecoration(
-                          color: AppColors.surfaceDark,
-                          border: Border(
-                            top: BorderSide(color: AppColors.surfaceBorder),
-                            bottom: BorderSide(color: AppColors.surfaceBorder),
-                          ),
+                      const SizedBox(height: 12),
+
+                      // Tally Line: 12 KEEP   5 FLAG   3 REJECT
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Row(
+                          children: [
+                            Text(
+                              '$keepCount  KEEP',
+                              style: AppTypography.filmMetadata.copyWith(
+                                  fontSize: 11, color: AppColors.slideTeal),
+                            ),
+                            const SizedBox(width: 16),
+                            Text(
+                              '$flagCount  FLAG',
+                              style: AppTypography.filmMetadata.copyWith(
+                                  fontSize: 11, color: AppColors.amberAccent),
+                            ),
+                            const SizedBox(width: 16),
+                            Text(
+                              '$rejectCount  REJECT',
+                              style: AppTypography.filmMetadata.copyWith(
+                                  fontSize: 11, color: AppColors.filmRed),
+                            ),
+                          ],
                         ),
+                      ),
+
+                      const SizedBox(height: 14),
+
+                      // Reject | Flag | Keep Buttons
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _DecisionButton(
+                                icon: Icons.close_rounded,
+                                label: 'Reject',
+                                borderColor: AppColors.filmRed,
+                                onTap: () =>
+                                    _applyDecision(TriageDecision.reject),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _DecisionButton(
+                                icon: Icons.star_border_rounded,
+                                label: 'Flag',
+                                borderColor: AppColors.amberAccent,
+                                onTap: () =>
+                                    _applyDecision(TriageDecision.flag),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _DecisionButton(
+                                icon: Icons.check_rounded,
+                                label: 'Keep',
+                                borderColor: AppColors.slideTeal,
+                                onTap: () =>
+                                    _applyDecision(TriageDecision.keep),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(height: 12),
+
+                      // Horizontal Quick Recipe Strip
+                      SizedBox(
+                        height: 40,
                         child: ListView.separated(
                           scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
                           itemCount: FilmPreset.allPresets.length,
                           separatorBuilder: (_, __) => const SizedBox(width: 8),
                           itemBuilder: (context, idx) {
                             final p = FilmPreset.allPresets[idx];
-                            final isSelected = _items[_currentIndex].recipe.preset.id == p.id;
+                            final selected =
+                                currentItem.recipe.preset.id == p.id;
                             return GestureDetector(
                               onTap: () => _applyRecipeToCurrent(p),
                               onLongPress: () => _applyRecipeToAllKeeps(p),
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 16),
                                 decoration: BoxDecoration(
-                                  color: isSelected ? AppColors.surfaceHighlight : AppColors.surfaceElevated,
-                                  borderRadius: BorderRadius.circular(8),
+                                  color: selected
+                                      ? AppColors.amberAccent
+                                      : AppColors.surfaceDark,
+                                  borderRadius: BorderRadius.circular(10),
                                   border: Border.all(
-                                    color: isSelected ? AppColors.amberAccent : AppColors.surfaceBorder,
+                                    color: selected
+                                        ? AppColors.amberAccent
+                                        : AppColors.surfaceBorder
+                                            .withOpacity(0.5),
                                   ),
                                 ),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 6,
-                                      height: 6,
-                                      decoration: BoxDecoration(color: p.badgeColor, shape: BoxShape.circle),
+                                child: Center(
+                                  child: Text(
+                                    p.id == 'trix_400' ? 'Tri-X' : p.name,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: selected
+                                          ? Colors.black
+                                          : AppColors.textPrimary,
                                     ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      p.code,
-                                      style: AppTypography.filmMetadata.copyWith(
-                                        fontSize: 9,
-                                        color: isSelected ? AppColors.amberAccent : AppColors.textPrimary,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             );
@@ -366,76 +504,37 @@ class _FastTriageScreenState extends State<FastTriageScreen> {
                         ),
                       ),
 
-                      // Lower Triage Control Deck: REJECT / MAYBE / KEEP
+                      const SizedBox(height: 10),
+
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                        child: Row(
-                          children: [
-                            // REJECT BUTTON
-                            Expanded(
-                              child: TactileButton(
-                                backgroundColor: const Color(0xFF281313),
-                                borderColor: AppColors.filmRed.withOpacity(0.6),
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                borderRadius: 12,
-                                onPressed: () => _applyDecision(TriageDecision.reject),
-                                child: const Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(Icons.close_rounded, color: AppColors.filmRed, size: 20),
-                                    SizedBox(width: 6),
-                                    Text(
-                                      'REJECT',
-                                      style: TextStyle(
-                                        color: AppColors.filmRed,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 1.0,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Text(
+                          'Long-press a recipe to apply it to every keep.',
+                          style: AppTypography.caption.copyWith(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
 
-                            const SizedBox(width: 10),
+                      const SizedBox(height: 12),
 
-                            // FLAG / MAYBE
-                            TactileButton(
-                              backgroundColor: AppColors.surfaceElevated,
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                              borderRadius: 12,
-                              onPressed: () => _applyDecision(TriageDecision.flag),
-                              child: const Icon(Icons.star_border_rounded, color: AppColors.warmGold, size: 22),
-                            ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: CheeseraCtaButton(
+                          label: 'Curate this batch with AI',
+                          isPrimary: false,
+                          onPressed: _openAiBatchCuration,
+                        ),
+                      ),
 
-                            const SizedBox(width: 10),
-
-                            // KEEP BUTTON
-                            Expanded(
-                              child: TactileButton(
-                                backgroundColor: const Color(0xFF132824),
-                                borderColor: AppColors.slideTeal.withOpacity(0.6),
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                borderRadius: 12,
-                                onPressed: () => _applyDecision(TriageDecision.keep),
-                                child: const Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(Icons.check_rounded, color: AppColors.slideTeal, size: 20),
-                                    SizedBox(width: 6),
-                                    Text(
-                                      'KEEP',
-                                      style: TextStyle(
-                                        color: AppColors.slideTeal,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 1.0,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+                        child: CheeseraCtaButton(
+                          label: keepCount > 0
+                              ? 'Import $keepCount keep${keepCount == 1 ? '' : 's'}'
+                              : 'Import keeps',
+                          onPressed: keepCount > 0 ? _finalizeIngest : null,
                         ),
                       ),
                     ],
@@ -443,86 +542,47 @@ class _FastTriageScreenState extends State<FastTriageScreen> {
       ),
     );
   }
+}
 
-  Widget _buildCandidateCard(TriageItem item) {
-    final matrix = widget.filmEngine.getPreviewColorMatrix(item.recipe);
+class _DecisionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color borderColor;
+  final VoidCallback onTap;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.black,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: item.decision == TriageDecision.keep
-              ? AppColors.slideTeal
-              : (item.decision == TriageDecision.reject
-                  ? AppColors.filmRed
-                  : (item.decision == TriageDecision.flag ? AppColors.warmGold : AppColors.surfaceBorder)),
-          width: 2.0,
+  const _DecisionButton({
+    required this.icon,
+    required this.label,
+    required this.borderColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 46,
+        decoration: BoxDecoration(
+          color: AppColors.surfaceDark,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: borderColor.withOpacity(0.85), width: 1.1),
         ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          GrainCanvas(
-            amount: item.recipe.grainAmount,
-            child: ColorFiltered(
-              colorFilter: ColorFilter.matrix(matrix),
-              child: Image.memory(item.bytes, fit: BoxFit.cover),
-            ),
-          ),
-          if (item.decision != TriageDecision.unreviewed)
-            Positioned(
-              top: 14,
-              right: 14,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.75),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  item.decision.name.toUpperCase(),
-                  style: AppTypography.filmMetadata.copyWith(
-                    color: item.decision == TriageDecision.keep
-                        ? AppColors.slideTeal
-                        : (item.decision == TriageDecision.reject ? AppColors.filmRed : AppColors.warmGold),
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 15, color: AppColors.textPrimary),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
               ),
             ),
-          Positioned(
-            left: 14,
-            bottom: 12,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.65),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                '${item.filename} • ${item.recipe.preset.name}',
-                style: AppTypography.filmMetadata.copyWith(fontSize: 9, color: Colors.white),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTallyBadge(String label, int count, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.15),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withOpacity(0.3)),
-      ),
-      child: Text(
-        '$count $label',
-        style: AppTypography.filmMetadata.copyWith(fontSize: 9, color: color, fontWeight: FontWeight.bold),
+          ],
+        ),
       ),
     );
   }

@@ -39,7 +39,17 @@ class LutManager {
     _registerBundledLuts();
   }
 
+  String? activeLutId;
+
   List<LutMetadata> get availableLuts => List.unmodifiable(_registry);
+
+  void removeLut(String id) {
+    _registry.removeWhere((m) => m.id == id);
+    _cache.remove(id);
+    if (activeLutId == id) {
+      activeLutId = null;
+    }
+  }
 
   void _registerBundledLuts() {
     _registry.addAll([

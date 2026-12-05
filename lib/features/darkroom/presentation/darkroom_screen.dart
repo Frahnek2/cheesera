@@ -1,40 +1,60 @@
-import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_typography.dart';
 import '../../../core/utils/haptics_util.dart';
+import '../../../models/film_preset.dart';
 import '../../../models/film_recipe.dart';
 import '../../../models/photo_item.dart';
 import '../../../services/darkroom/darkroom_models.dart';
 import '../../../services/darkroom/darkroom_service.dart';
 import '../../../services/darkroom/shake_detector.dart';
 import '../../../services/film_engine/film_engine.dart';
+import '../../../services/media/photo_service.dart';
+import '../../../services/recipe_service/recipe_provider.dart';
+import '../../../services/settings/app_settings_service.dart';
+import '../../../widgets/cheesera_cta_button.dart';
+import '../../../widgets/cheesera_page_header.dart';
 import '../../../widgets/grain_canvas.dart';
-import '../../../widgets/tactile_button.dart';
+import '../../editor/presentation/editor_screen.dart';
 
-/// Darkroom Screen managing the 15-minute chemical development tank,
-/// device shake agitation gestures, and the instant-complete testing toggle.
+/// Darkroom / Lab Screen implementing both:
+/// - `Cheesera — Darkroom.jpg` (15-minute chemical jar, agitation counter, Shake & Skip toggle)
+/// - `Cheesera — Developed.jpg` (Fresh from the lab / Worth the wait contact sheet grid)
 class DarkroomScreen extends StatefulWidget {
   final FilmEngine filmEngine;
   final DarkroomService darkroomService;
+  final PhotoService? photoService;
+  final RecipeProvider? recipeProvider;
+  final AppSettingsService? settingsService;
   final List<PhotoItem>? initialPhotosToQueue;
   final FilmRecipe? initialRecipe;
   final Function(List<PhotoItem>) onRevealed;
+  final VoidCallback? onSwitchToPhotos;
+  final VoidCallback? onOpenDisposableCamera;
+  final bool embeddedInShell;
 
   const DarkroomScreen({
     super.key,
     required this.filmEngine,
     required this.darkroomService,
+    this.photoService,
+    this.recipeProvider,
+    this.settingsService,
     this.initialPhotosToQueue,
     this.initialRecipe,
     required this.onRevealed,
+    this.onSwitchToPhotos,
+    this.onOpenDisposableCamera,
+    this.embeddedInShell = false,
   });
 
   @override
   State<DarkroomScreen> createState() => _DarkroomScreenState();
 }
 
-class _DarkroomScreenState extends State<DarkroomScreen> with SingleTickerProviderStateMixin {
+class _DarkroomScreenState extends State<DarkroomScreen>
+    with SingleTickerProviderStateMixin {
   late ShakeDetector _shakeDetector;
   String? _activeBatchId;
   late AnimationController _bubbleAnimController;
@@ -44,18 +64,21 @@ class _DarkroomScreenState extends State<DarkroomScreen> with SingleTickerProvid
     super.initState();
     _bubbleAnimController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 400),
+      duration: const Duration(milliseconds: 650),
     );
 
     widget.darkroomService.addListener(_onServiceUpdate);
+    widget.settingsService?.addListener(_onSettingsChange);
 
-    // If new photos were passed to queue, start development
-    if (widget.initialPhotosToQueue != null && widget.initialPhotosToQueue!.isNotEmpty) {
+    if (widget.initialPhotosToQueue != null &&
+        widget.initialPhotosToQueue!.isNotEmpty) {
       widget.darkroomService
           .queuePhotosForDevelopment(
             photos: widget.initialPhotosToQueue!,
-            recipe: widget.initialRecipe ?? FilmRecipe.fromPreset(widget.initialPhotosToQueue!.first.recipe.preset),
-            durationSeconds: 900, // 15 minutes
+            recipe: widget.initialRecipe ??
+                FilmRecipe.fromPreset(
+                    widget.initialPhotosToQueue!.first.recipe.preset),
+            durationSeconds: 900,
           )
           .then((batch) {
         if (mounted) setState(() => _activeBatchId = batch.id);
@@ -64,19 +87,28 @@ class _DarkroomScreenState extends State<DarkroomScreen> with SingleTickerProvid
       _activeBatchId = widget.darkroomService.batches.first.id;
     }
 
-    // Set up Shake-to-Develop accelerometer detection
-    _shakeDetector = ShakeDetector(
-      onShake: _handleShakeAgitation,
-    );
-    _shakeDetector.start();
+    _shakeDetector = ShakeDetector(onShake: _handleShakeAgitation);
+    if (widget.settingsService?.shakeToAgitateEnabled ?? true) {
+      _shakeDetector.start();
+    }
   }
 
   @override
   void dispose() {
     _shakeDetector.stop();
     widget.darkroomService.removeListener(_onServiceUpdate);
+    widget.settingsService?.removeListener(_onSettingsChange);
     _bubbleAnimController.dispose();
     super.dispose();
+  }
+
+  void _onSettingsChange() {
+    final enabled = widget.settingsService?.shakeToAgitateEnabled ?? true;
+    if (enabled) {
+      _shakeDetector.start();
+    } else {
+      _shakeDetector.stop();
+    }
   }
 
   void _onServiceUpdate() {
@@ -84,10 +116,33 @@ class _DarkroomScreenState extends State<DarkroomScreen> with SingleTickerProvid
   }
 
   void _handleShakeAgitation() {
-    if (_activeBatchId == null) return;
+    final targetId = _activeBatchId ??
+        (widget.darkroomService.batches.isNotEmpty
+            ? widget.darkroomService.batches.first.id
+            : null);
+    if (targetId == null) return;
     HapticsUtil.lightSnap();
-    _bubbleAnimController.forward().then((_) => _bubbleAnimController.reverse());
-    widget.darkroomService.shakeAgitate(_activeBatchId!);
+    _bubbleAnimController.forward(from: 0.0);
+    widget.darkroomService.shakeAgitate(targetId);
+  }
+
+  Future<void> _queueSampleRoll() async {
+    HapticsUtil.lightSnap();
+    final samples = widget.photoService?.getInitialSamplePhotos() ?? [];
+    if (samples.isEmpty) {
+      widget.onOpenDisposableCamera?.call();
+      return;
+    }
+    final expanded = [...samples, ...samples]; // 6 negatives
+    final batch = await widget.darkroomService.queuePhotosForDevelopment(
+      photos: expanded,
+      recipe: FilmRecipe.fromPreset(FilmPreset.portra400),
+      durationSeconds: 900,
+      title: 'Portra 400 Roll 02',
+    );
+    if (mounted) {
+      setState(() => _activeBatchId = batch.id);
+    }
   }
 
   Future<void> _handleReveal(String batchId) async {
@@ -96,307 +151,553 @@ class _DarkroomScreenState extends State<DarkroomScreen> with SingleTickerProvid
     widget.onRevealed(developed);
   }
 
+  void _openFrameInEditor(PhotoItem photo, FilmRecipe batchRecipe) {
+    HapticsUtil.selectionTick();
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => EditorScreen(
+          photo: photo.copyWith(recipe: batchRecipe),
+          filmEngine: widget.filmEngine,
+          recipeProvider: widget.recipeProvider,
+          settingsService: widget.settingsService,
+        ),
+      ),
+    );
+  }
+
+  String _formatSpacedTime(DevelopingBatch batch) {
+    final rem = batch.remainingSeconds;
+    final mins = (rem ~/ 60).toString().padLeft(2, '0');
+    final secs = (rem % 60).toString().padLeft(2, '0');
+    return '$mins : $secs';
+  }
+
   @override
   Widget build(BuildContext context) {
     final batches = widget.darkroomService.batches;
     final DevelopingBatch? activeBatch = batches.isNotEmpty
         ? (_activeBatchId != null
-            ? batches.firstWhere((b) => b.id == _activeBatchId, orElse: () => batches.first)
+            ? batches.firstWhere((b) => b.id == _activeBatchId,
+                orElse: () => batches.first)
             : batches.first)
         : null;
 
+    final bottomPad = widget.embeddedInShell ? 104.0 : 18.0;
+
+    final content = SafeArea(
+      bottom: !widget.embeddedInShell,
+      child: activeBatch == null
+          ? _buildEmptyLab(bottomPad)
+          : (activeBatch.isCompleted
+              ? _buildDevelopedView(activeBatch, bottomPad)
+              : _buildDevelopingView(activeBatch, bottomPad)),
+    );
+
+    if (widget.embeddedInShell) {
+      return content;
+    }
+
     return Scaffold(
-      backgroundColor: const Color(0xFF0F0808), // Darkroom safelight ambient
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0F0808),
-        leading: IconButton(
-          icon: const Icon(Icons.close_rounded, size: 22, color: AppColors.filmRed),
-          onPressed: () => Navigator.of(context).pop(),
+      backgroundColor: AppColors.darkroomBackground,
+      body: content,
+    );
+  }
+
+  Widget _buildDevelopingView(DevelopingBatch batch, double bottomPad) {
+    final rollNumber =
+        widget.darkroomService.batches.length.toString().padLeft(2, '0');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CheeseraPageHeader(
+          title: 'Darkroom',
+          subtitle: 'Good things take a little time.',
+          onBack: widget.embeddedInShell ? widget.onSwitchToPhotos : null,
         ),
-        title: Text(
-          'CHEMICAL DARKROOM TANK',
-          style: AppTypography.brandLogo.copyWith(fontSize: 13, letterSpacing: 2.0, color: AppColors.filmRed),
-        ),
-        actions: [
-          // DEV TESTING TOGGLE: Instant Complete
-          if (activeBatch != null && !activeBatch.isCompleted)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              child: TactileButton(
-                backgroundColor: AppColors.filmRed.withOpacity(0.25),
-                borderColor: AppColors.filmRed,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                borderRadius: 6,
-                onPressed: () {
-                  HapticsUtil.heavyAffirmation();
-                  widget.darkroomService.instantCompleteDev(activeBatch.id);
-                },
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.bolt_rounded, size: 14, color: AppColors.filmRed),
-                    const SizedBox(width: 2),
-                    Text(
-                      'DEV: SKIP 15M',
-                      style: AppTypography.filmMetadata.copyWith(
-                        fontSize: 8,
-                        color: AppColors.filmRed,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ],
+        Expanded(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(20, 4, 20, bottomPad),
+            children: [
+              // Main Chemical Tank Card
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceDark,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                      color: AppColors.surfaceBorder.withOpacity(0.55)),
                 ),
-              ),
-            ),
-        ],
-      ),
-      body: SafeArea(
-        child: activeBatch == null
-            ? _buildEmptyDarkroom()
-            : Column(
-                children: [
-                  // Chemical Bath Status Bar
-                  Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1E1010),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.filmRed.withOpacity(0.4)),
-                    ),
-                    child: Row(
+                child: Column(
+                  children: [
+                    Row(
                       children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: activeBatch.isCompleted ? AppColors.slideTeal : AppColors.filmRed,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
                         Text(
-                          activeBatch.isCompleted
-                              ? 'FIXING COMPLETE • READY TO REVEAL'
-                              : 'BATH 1: DEVELOPER • FIXER TANK',
+                          'ROLL $rollNumber',
                           style: AppTypography.filmMetadata.copyWith(
-                            fontSize: 10,
-                            color: activeBatch.isCompleted ? AppColors.slideTeal : AppColors.filmRed,
+                            fontSize: 11,
+                            color: AppColors.textSecondary,
                           ),
                         ),
                         const Spacer(),
                         Text(
-                          'AGITATED: ${activeBatch.agitationCount}x',
-                          style: AppTypography.filmMetadata.copyWith(fontSize: 9, color: AppColors.textTertiary),
+                          '${batch.photos.length} NEGATIVES',
+                          style: AppTypography.filmMetadata.copyWith(
+                            fontSize: 11,
+                            color: AppColors.textSecondary,
+                          ),
                         ),
                       ],
                     ),
+
+                    const SizedBox(height: 18),
+
+                    // Animated Developer Jar Illustration
+                    AnimatedBuilder(
+                      animation: _bubbleAnimController,
+                      builder: (context, _) {
+                        return SizedBox(
+                          width: 110,
+                          height: 116,
+                          child: CustomPaint(
+                            painter: _DeveloperJarPainter(
+                              agitatePhase: _bubbleAnimController.value,
+                              progress: batch.progress,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    // Countdown Readout
+                    Text(
+                      _formatSpacedTime(batch),
+                      style: AppTypography.knobValue.copyWith(
+                        fontSize: 38,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.amberAccent,
+                        letterSpacing: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'REMAINING OF 15:00',
+                      style: AppTypography.filmMetadata.copyWith(
+                        fontSize: 10,
+                        color: AppColors.textSecondary,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+
+                    const SizedBox(height: 18),
+
+                    // Progress Bar
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: batch.progress.clamp(0.03, 1.0),
+                        minHeight: 4,
+                        backgroundColor: AppColors.surfaceElevated,
+                        valueColor: const AlwaysStoppedAnimation(
+                            AppColors.amberAccent),
+                      ),
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    Row(
+                      children: [
+                        Text(
+                          'Agitations',
+                          style: AppTypography.body.copyWith(
+                            fontSize: 13.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          batch.agitationCount.toString().padLeft(2, '0'),
+                          style: AppTypography.knobValue.copyWith(
+                            fontSize: 13.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              // Queue Another Roll Button
+              GestureDetector(
+                onTap: _queueSampleRoll,
+                child: Container(
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceDark,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                        color: AppColors.surfaceBorder.withOpacity(0.55)),
                   ),
-
-                  // Tank Canvas & Latent Negative View
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: Colors.black,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: const Color(0xFF3A1C1C), width: 2.0),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppColors.filmRed.withOpacity(0.15),
-                              blurRadius: 24,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            // Latent negative preview (blurs/clears with progress)
-                            if (activeBatch.photos.isNotEmpty)
-                              ColorFiltered(
-                                colorFilter: ColorFilter.matrix(
-                                  activeBatch.isCompleted
-                                      ? activeBatch.recipe.preset.colorMatrix
-                                      : [
-                                          0.3, 0.3, 0.3, 0, 0,
-                                          0.3, 0.3, 0.3, 0, 0,
-                                          0.3, 0.3, 0.3, 0, 0,
-                                          0, 0, 0, 1, 0,
-                                        ],
-                                ),
-                                child: Image.memory(
-                                  activeBatch.photos.first.originalBytes,
-                                  fit: BoxFit.cover,
-                                ),
-                              ),
-
-                            // Milky Chemical Liquid Layer (clears up as timer advances)
-                            if (!activeBatch.isCompleted)
-                              Container(
-                                color: const Color(0xFF3B1515).withOpacity(
-                                  (1.0 - activeBatch.progress * 0.7).clamp(0.2, 0.95),
-                                ),
-                              ),
-
-                            // Silver halide grain emulsion
-                            GrainCanvas(
-                              amount: activeBatch.isCompleted ? 0.25 : 0.75,
-                              child: const SizedBox.expand(),
-                            ),
-
-                            // Agitation Bubbles Animation
-                            AnimatedBuilder(
-                              animation: _bubbleAnimController,
-                              builder: (context, child) => Opacity(
-                                opacity: _bubbleAnimController.value,
-                                child: Container(
-                                  color: AppColors.amberAccent.withOpacity(0.18),
-                                  child: const Center(
-                                    child: Icon(Icons.waves_rounded, size: 72, color: Colors.white),
-                                  ),
-                                ),
-                              ),
-                            ),
-
-                            // Center Countdown Display
-                            Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withOpacity(0.75),
-                                      borderRadius: BorderRadius.circular(16),
-                                      border: Border.all(
-                                        color: activeBatch.isCompleted ? AppColors.slideTeal : AppColors.filmRed,
-                                      ),
-                                    ),
-                                    child: Column(
-                                      children: [
-                                        Text(
-                                          activeBatch.isCompleted ? 'DEVELOPED' : activeBatch.formattedRemainingTime,
-                                          style: AppTypography.knobValue.copyWith(
-                                            fontSize: 36,
-                                            fontWeight: FontWeight.w900,
-                                            color: activeBatch.isCompleted ? AppColors.slideTeal : Colors.white,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          activeBatch.isCompleted
-                                              ? '100% CHEMISTRY COMPLETED'
-                                              : 'SHAKE DEVICE TO AGITATE',
-                                          style: AppTypography.filmMetadata.copyWith(
-                                            fontSize: 9,
-                                            color: activeBatch.isCompleted ? AppColors.slideTeal : AppColors.amberAccent,
-                                            letterSpacing: 1.5,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
+                  child: Center(
+                    child: Text(
+                      'Queue another roll   +',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.amberAccent,
                       ),
                     ),
                   ),
+                ),
+              ),
 
-                  // Progress Bar
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+              const SizedBox(height: 22),
+
+              Text(
+                'Give it a gentle shake.',
+                style: AppTypography.filmHeadline.copyWith(fontSize: 17),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Shake your phone to agitate the chemistry, or use the button below.',
+                style: AppTypography.caption.copyWith(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                  height: 1.4,
+                ),
+              ),
+
+              const SizedBox(height: 16),
+
+              CheeseraCtaButton(
+                label: 'Agitate tank',
+                onPressed: _handleShakeAgitation,
+              ),
+
+              const SizedBox(height: 12),
+
+              Text(
+                'Your timer keeps going, even if you close the app.',
+                style: AppTypography.caption.copyWith(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+
+              const SizedBox(height: 14),
+
+              // Development / Testing Skip Toggle
+              Row(
+                children: [
+                  Text(
+                    'Development mode',
+                    style: AppTypography.body.copyWith(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const Spacer(),
+                  GestureDetector(
+                    onTap: () {
+                      HapticsUtil.heavyAffirmation();
+                      widget.darkroomService.instantCompleteDev(batch.id);
+                    },
+                    behavior: HitTestBehavior.opaque,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(4),
-                          child: LinearProgressIndicator(
-                            value: activeBatch.progress,
-                            minHeight: 6,
-                            backgroundColor: const Color(0xFF261212),
-                            valueColor: AlwaysStoppedAnimation(
-                              activeBatch.isCompleted ? AppColors.slideTeal : AppColors.filmRed,
-                            ),
+                        Text(
+                          'DEV: SKIP 15M',
+                          style: AppTypography.filmMetadata.copyWith(
+                            fontSize: 11,
+                            color: AppColors.textSecondary,
+                            letterSpacing: 0.8,
                           ),
+                        ),
+                        const SizedBox(width: 2),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 16,
+                          color: AppColors.textSecondary,
                         ),
                       ],
                     ),
                   ),
-
-                  // Bottom Controls: Agitate Button or Reveal Button
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                    child: activeBatch.isCompleted
-                        ? TactileButton(
-                            backgroundColor: AppColors.slideTeal,
-                            foregroundColor: Colors.black,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                            borderRadius: 12,
-                            onPressed: () => _handleReveal(activeBatch.id),
-                            child: const Center(
-                              child: Text(
-                                'REVEAL & ADD DEVELOPED PHOTOS TO FEED',
-                                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.0),
-                              ),
-                            ),
-                          )
-                        : Row(
-                            children: [
-                              // Tactile Agitate button for simulator / manual tap
-                              Expanded(
-                                child: TactileButton(
-                                  backgroundColor: const Color(0xFF2E1616),
-                                  borderColor: AppColors.filmRed.withOpacity(0.6),
-                                  padding: const EdgeInsets.symmetric(vertical: 14),
-                                  borderRadius: 12,
-                                  onPressed: _handleShakeAgitation,
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      const Icon(Icons.vibration_rounded, color: AppColors.amberAccent, size: 20),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        'AGITATE TANK (OR SHAKE PHONE)',
-                                        style: AppTypography.filmMetadata.copyWith(
-                                          fontSize: 10,
-                                          color: AppColors.textPrimary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                  ),
                 ],
               ),
-      ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _buildEmptyDarkroom() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.science_outlined, size: 48, color: AppColors.filmRed),
-          const SizedBox(height: 16),
-          Text('DARKROOM TANKS EMPTY', style: AppTypography.filmHeadline.copyWith(fontSize: 16)),
-          const SizedBox(height: 8),
-          Text(
-            'Shoot a roll in Disposable Camera mode\nor select photos from the feed to develop.',
-            style: AppTypography.caption,
-            textAlign: TextAlign.center,
+  Widget _buildDevelopedView(DevelopingBatch batch, double bottomPad) {
+    final matrix = widget.filmEngine.getPreviewColorMatrix(batch.recipe);
+    final stockCode = batch.recipe.preset.name.toUpperCase();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CheeseraPageHeader(
+          title: 'Fresh from the lab',
+          subtitle: 'Your roll is ready to see the light.',
+          onBack: widget.embeddedInShell ? widget.onSwitchToPhotos : null,
+        ),
+
+        Expanded(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(20, 4, 20, 12),
+            children: [
+              Text(
+                'ROLL 02  /  ${batch.photos.length} DEVELOPED NEGATIVES',
+                style: AppTypography.filmMetadata.copyWith(
+                  fontSize: 10.5,
+                  color: AppColors.slideTeal,
+                  letterSpacing: 1.0,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Worth the wait.',
+                style: AppTypography.pageTitle.copyWith(fontSize: 24),
+              ),
+              const SizedBox(height: 16),
+
+              // 2-Column Contact Sheet Grid
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 14,
+                  childAspectRatio: 1.15,
+                ),
+                itemCount: batch.photos.length,
+                itemBuilder: (context, index) {
+                  final p = batch.photos[index];
+                  final frameNum = (index + 1).toString().padLeft(2, '0');
+                  return GestureDetector(
+                    onTap: () => _openFrameInEditor(p, batch.recipe),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: GrainCanvas(
+                              amount: batch.recipe.grainAmount,
+                              size: batch.recipe.grainSizeAmount,
+                              child: ColorFiltered(
+                                colorFilter: ColorFilter.matrix(matrix),
+                                child: Image.memory(
+                                  p.originalBytes,
+                                  fit: BoxFit.cover,
+                                  width: double.infinity,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '$frameNum  /  $stockCode',
+                          style: AppTypography.filmMetadata.copyWith(
+                            fontSize: 9.5,
+                            color: AppColors.textSecondary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+
+              const SizedBox(height: 12),
+              Text(
+                'Open any frame to compare, adjust or export.',
+                style: AppTypography.caption.copyWith(
+                  fontSize: 12.5,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        ),
+
+        Padding(
+          padding: EdgeInsets.fromLTRB(20, 8, 20, bottomPad),
+          child: CheeseraCtaButton(
+            label:
+                'Add ${batch.photos.length} photo${batch.photos.length == 1 ? '' : 's'} to library',
+            onPressed: () => _handleReveal(batch.id),
+          ),
+        ),
+      ],
     );
+  }
+
+  Widget _buildEmptyLab(double bottomPad) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CheeseraPageHeader(
+          title: 'Darkroom',
+          subtitle: 'Good things take a little time.',
+          onBack: widget.embeddedInShell ? widget.onSwitchToPhotos : null,
+        ),
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(20, 8, 20, bottomPad),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceDark,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                        color: AppColors.surfaceBorder.withOpacity(0.55)),
+                  ),
+                  child: Column(
+                    children: [
+                      const SizedBox(
+                        width: 86,
+                        height: 92,
+                        child: CustomPaint(
+                          painter: _DeveloperJarPainter(
+                            agitatePhase: 0.0,
+                            progress: 0.0,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        'Your tank is empty',
+                        style:
+                            AppTypography.filmHeadline.copyWith(fontSize: 18),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Shoot a roll in Disposable mode, or queue sample negatives into a 15-minute chemical bath.',
+                        style: AppTypography.caption.copyWith(
+                          color: AppColors.textSecondary,
+                          height: 1.45,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 20),
+                      CheeseraCtaButton(
+                        label: 'Queue a sample roll (15 min)',
+                        onPressed: _queueSampleRoll,
+                      ),
+                      if (widget.onOpenDisposableCamera != null) ...[
+                        const SizedBox(height: 10),
+                        CheeseraCtaButton(
+                          label: 'Shoot a disposable roll',
+                          isPrimary: false,
+                          onPressed: widget.onOpenDisposableCamera,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DeveloperJarPainter extends CustomPainter {
+  final double agitatePhase;
+  final double progress;
+
+  _DeveloperJarPainter({
+    required this.agitatePhase,
+    required this.progress,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    // Lid
+    final lidPaint = Paint()
+      ..color = const Color(0xFF343844)
+      ..style = PaintingStyle.fill;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.14, h * 0.02, w * 0.72, h * 0.09),
+        const Radius.circular(6),
+      ),
+      lidPaint,
+    );
+
+    final jarRect = Rect.fromLTWH(w * 0.08, h * 0.16, w * 0.84, h * 0.80);
+    final jarRRect = RRect.fromRectAndRadius(jarRect, const Radius.circular(18));
+
+    // Clip inside jar for liquid
+    canvas.save();
+    canvas.clipRRect(jarRRect);
+
+    // Liquid wave
+    final waveShift = math.sin(agitatePhase * math.pi * 2) * 5.0;
+    final liquidTop = h * 0.56;
+    final path = Path()
+      ..moveTo(0, liquidTop + waveShift)
+      ..quadraticBezierTo(
+          w * 0.25, liquidTop - 7 - waveShift, w * 0.5, liquidTop + waveShift)
+      ..quadraticBezierTo(
+          w * 0.75, liquidTop + 7 + waveShift, w, liquidTop - waveShift)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+
+    final liquidPaint = Paint()
+      ..color = const Color(0xFF5A3B1B).withOpacity(0.92)
+      ..style = PaintingStyle.fill;
+    canvas.drawPath(path, liquidPaint);
+
+    // Bubbles
+    final bubbleFill = Paint()..color = AppColors.amberAccent;
+    final bubbleStroke = Paint()
+      ..color = AppColors.amberAccent
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6;
+
+    final dy = agitatePhase * 12.0;
+    canvas.drawCircle(
+        Offset(w * 0.36, h * 0.74 - dy * 0.6), 4.0, bubbleStroke);
+    canvas.drawCircle(Offset(w * 0.54, h * 0.68 - dy), 3.0, bubbleFill);
+    canvas.drawCircle(
+        Offset(w * 0.64, h * 0.78 - dy * 0.8), 6.0, bubbleStroke);
+
+    canvas.restore();
+
+    // Jar outer outline
+    final outlinePaint = Paint()
+      ..color = AppColors.amberAccent
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4;
+    canvas.drawRRect(jarRRect, outlinePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _DeveloperJarPainter oldDelegate) {
+    return oldDelegate.agitatePhase != agitatePhase ||
+        oldDelegate.progress != progress;
   }
 }
