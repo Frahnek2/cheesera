@@ -624,7 +624,7 @@ class _DeveloperJarPainter extends CustomPainter {
   final double agitatePhase;
   final double progress;
 
-  _DeveloperJarPainter({
+  const _DeveloperJarPainter({
     required this.agitatePhase,
     required this.progress,
   });
