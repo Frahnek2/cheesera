@@ -21,6 +21,14 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "0.0.2",
+          "date": "2026-12-06T08:07:35Z",
+          "size": 9053203,
+          "downloadURL": "https://github.com/Frahnek2/cheesera/releases/download/0.0.2/cheesera.ipa",
+          "localizedDescription": "Early alpha release with bug fixes, an updated UI, and new features.",
+          "minOSVersion": "13.0"
+        },
+        {
           "version": "0.0.1",
           "date": "2026-11-21T11:30:00-00:00",
           "size": 9065550,
